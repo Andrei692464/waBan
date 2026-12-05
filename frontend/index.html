@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panou admin grupuri</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f3f5f4;--card:#fff;--ink:#16211d;--mute:#5d6b65;--line:#d9e0dc;--acc:#0e6b57;--acc-ink:#fff;--bad:#a8261e}
+@media (prefers-color-scheme:dark){:root{--bg:#101614;--card:#18211e;--ink:#e8efeb;--mute:#97a8a0;--line:#2a3833;--acc:#3fbf9f;--acc-ink:#07130f;--bad:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Instrument Sans',system-ui,sans-serif;padding:max(24px,env(safe-area-inset-top)) 16px 48px}
+main{max-width:640px;margin:0 auto}
+h1{font-size:1.7rem;margin:0 0 4px;letter-spacing:-.02em}
+h2{font-size:1.05rem;margin:28px 0 8px}
+p{color:var(--mute);margin:0 0 16px}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px}
+label{display:block;font-weight:600;margin-bottom:6px}
+input{width:100%;font:inherit;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+button{font:inherit;font-weight:600;padding:12px 18px;border:0;border-radius:8px;background:var(--acc);color:var(--acc-ink);cursor:pointer;margin-top:12px}
+button.ghost{background:none;color:var(--mute);border:1px solid var(--line)}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.code{font:700 2.4rem/1 ui-monospace,monospace;letter-spacing:.18em;text-align:center;padding:20px 0;margin:12px 0;border:2px dashed var(--acc);border-radius:10px;color:var(--acc)}
+.err{color:var(--bad);margin-top:10px;min-height:1.4em}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+li:first-child{border-top:0}
+li small{color:var(--mute)}
+.hide{display:none}
+code{background:var(--bg);padding:2px 6px;border-radius:5px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Panou admin grupuri</h1>
+  <p>Conecteaza-ti contul WhatsApp si dai ban temporar din grupurile unde esti admin.</p>
+
+  <section id="login">
+    <label for="phone">Numar de telefon, cu prefix de tara</label>
+    <input id="phone" type="tel" inputmode="numeric" placeholder="40712345678" autocomplete="tel">
+    <button id="go">Genereaza codul</button>
+    <div class="err" id="err" role="alert"></div>
+  </section>
+
+  <section id="pair" class="hide">
+    <p>Pe telefon: WhatsApp → Setari → Dispozitive conectate → Conecteaza un dispozitiv → <b>Conecteaza cu numar de telefon</b>, apoi scrie codul:</p>
+    <div class="code" id="code" aria-live="polite"></div>
+    <p>Pagina se actualizeaza singura dupa ce legi contul.</p>
+  </section>
+
+  <div id="panel" class="hide">
+    <section>
+      <p>Scrie in orice grup unde esti admin:<br>
+        <code>/ban @persoana 10</code> · <code>/ban nume 10</code> · raspuns la un mesaj cu <code>/ban 10</code></p>
+      <p style="margin:0">Numarul e in minute (implicit 10). Persoana e scoasa din grup si readaugata automat la expirare.</p>
+    </section>
+    <h2>Grupurile tale (admin)</h2>
+    <section><ul id="groups"><li>Se incarca…</li></ul></section>
+    <h2>Ban-uri recente</h2>
+    <section><ul id="bans"><li>Niciun ban inca.</li></ul></section>
+    <button class="ghost" id="out">Deconecteaza contul</button>
+  </div>
+</main>
+<script src="config.js"></script>
+<script>
+const $=id=>document.getElementById(id), KEY='wa_token'
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
+const api=async(path,opt={})=>{
+  const t=localStorage.getItem(KEY)
+  const r=await fetch(window.API_URL+path,{...opt,headers:{'Content-Type':'application/json',...(t?{Authorization:'Bearer '+t}:{})}})
+  const j=await r.json().catch(()=>({}))
+  if(!r.ok) throw Object.assign(new Error(j.error||'Eroare'),{status:r.status})
+  return j
+}
+let timer
+function show(v){['login','pair','panel'].forEach(x=>$(x).classList.toggle('hide',x!==v))}
+
+$('go').onclick=async()=>{
+  $('err').textContent=''
+  try{
+    const j=await api('/api/login',{method:'POST',body:JSON.stringify({phone:$('phone').value})})
+    localStorage.setItem(KEY,j.token)
+    $('code').textContent=j.code.replace(/(.{4})(.{4})/,'$1-$2')
+    show('pair'); poll()
+  }catch(e){$('err').textContent=e.message}
+}
+function poll(){
+  clearInterval(timer)
+  timer=setInterval(async()=>{
+    try{const s=await api('/api/status'); if(s.status==='open'){clearInterval(timer);load()}}
+    catch(e){if(e.status===401){clearInterval(timer);localStorage.removeItem(KEY);show('login')}}
+  },3000)
+}
+async function load(){
+  show('panel')
+  try{
+    const g=await api('/api/groups')
+    $('groups').innerHTML=g.length?g.map(x=>`<li><span>${esc(x.name)}</span><small>${x.members} membri</small></li>`).join(''):'<li>Nu esti admin in niciun grup.</li>'
+    const b=await api('/api/bans')
+    if(b.length)$('bans').innerHTML=b.map(x=>`<li><span>${esc(x.user_name)}<br><small>${esc(x.group_name)}</small></span><small>${x.minutes} min · ${x.status==='active'?'activ':x.status==='done'?'readaugat':'esuat'}</small></li>`).join('')
+  }catch(e){if(e.status===401||e.status===409){localStorage.removeItem(KEY);show('login')}else $('groups').innerHTML='<li>'+esc(e.message)+'</li>'}
+}
+$('out').onclick=async()=>{try{await api('/api/logout',{method:'POST'})}catch{};localStorage.removeItem(KEY);show('login')}
+if(localStorage.getItem(KEY)) api('/api/status').then(s=>s.status==='open'?load():(show('pair'),poll())).catch(()=>localStorage.removeItem(KEY))
+</script>
+</body>
+</html>
